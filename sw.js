@@ -6,7 +6,7 @@
 // Neue Seiten/Dateien dieser App hier bei `vorab` ergänzen.
 self.GHD_OFFLINE = {
   app: 'abwesenheiten',
-  version: '2026-11-02',
+  version: '2026-11-30',
   start: './abwesenheiten.html',
   vorab: [
     './',

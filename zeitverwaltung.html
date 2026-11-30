@@ -3669,6 +3669,48 @@ const SB_URL = "https://wrxlaltgtgkdomklgrlj.supabase.co";
 const SB_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6IndyeGxhbHRndGdrZG9ta2xncmxqIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODQyNDYwMzYsImV4cCI6MjA5OTgyMjAzNn0.Bw8ch-EJb_cLYTwxHdpjUJWgoCjje3Jc32pB0yiBS8g"; // öffentlicher anon-Schlüssel (wie in abwesenheiten.html)
 // Login wie in der Abwesenheiten-App: Name → <name>.abwesenheit@greathairday.at, Passwort = PIN + "-ghd"
 function abwEmail(name) { return name.trim().toLowerCase().replace(/\s+/g, ".") + ".abwesenheit@greathairday.at"; }
+
+// ── „Wer bist du?“-Liste nur mit Salon-Code (supabase/20261130_abw_login_salon_code.sql) ──
+// Der Code wird einmal pro Gerät eingegeben und hier gemerkt; der Server gibt die
+// Namen nur mit richtigem Code heraus. Läuft auch, solange die Datenbank-Änderung
+// noch nicht ausgeführt ist (dann wie bisher über abw_team_login).
+// Ergebnis: {namen:[…]} oder {code:"noetig"|"falsch"|"gesperrt"}.
+const SALON_CODE_KEY = "ghd_salon_code", LOGIN_NAMEN_KEY = "ghd_login_namen";
+function salonCodeLesen() { try { return localStorage.getItem(SALON_CODE_KEY) || ""; } catch (e) { return ""; } }
+function salonCodeMerken(c) { try { if (c) localStorage.setItem(SALON_CODE_KEY, c); else localStorage.removeItem(SALON_CODE_KEY); } catch (e) {} }
+async function ladeLoginNamen() {
+  const code = salonCodeLesen();
+  const kopf = { "apikey": SB_KEY, "Authorization": `Bearer ${SB_KEY}`, "Content-Type": "application/json" };
+  let r, t;
+  try {
+    r = await fetch(`${SB_URL}/rest/v1/rpc/abw_login_namen`, { method: "POST", headers: kopf, body: JSON.stringify({ p_code: code }) });
+    t = await r.text();
+  } catch (e) {
+    // Kein Netz: zuletzt geladene Liste dieses Geräts (für die Offline-PIN),
+    // sonst die vom Offline-Speicher gemerkte alte Liste
+    try { const alt = JSON.parse(localStorage.getItem(LOGIN_NAMEN_KEY) || "null"); if (alt && alt.length) return { namen: alt }; } catch (e2) {}
+    try { const a = await fetch(`${SB_URL}/rest/v1/abw_team_login?select=id,name,role&order=name`, { headers: kopf }); if (a.ok) { const l = JSON.parse(await a.text() || "[]"); if (l.length) return { namen: l }; } } catch (e3) {}
+    throw e;
+  }
+  if (r.status === 404 || /PGRST202|Could not find the function/i.test(t)) {
+    // Datenbank noch ohne Salon-Code: wie bisher
+    const a = await fetch(`${SB_URL}/rest/v1/abw_team_login?select=id,name,role&order=name`, { headers: kopf });
+    const at = await a.text();
+    if (!a.ok) throw new Error(at);
+    const l = at ? JSON.parse(at) : [];
+    try { if (l.length) localStorage.setItem(LOGIN_NAMEN_KEY, JSON.stringify(l)); } catch (e) {}
+    return { namen: l };
+  }
+  if (!r.ok) {
+    if (/zu_viele_versuche/.test(t)) return { code: "gesperrt" };
+    if (/salon_code_nicht_eingerichtet/.test(t)) throw new Error("Der Salon-Code ist noch nicht eingerichtet. Bitte die Inhaberin fragen.");
+    throw new Error(t);
+  }
+  const namen = t ? JSON.parse(t) : [];
+  if (!namen.length) return { code: code ? "falsch" : "noetig" };
+  try { localStorage.setItem(LOGIN_NAMEN_KEY, JSON.stringify(namen)); } catch (e) {}
+  return { namen };
+}
 const hm5 = t => t ? String(t).slice(0, 5) : null;
 async function sbq(p) { const { data, error } = await p; if (error) throw new Error(error.message); return data; }
 // wie sbq, aber es muss eine Zeile betroffen sein (sonst hat der Server es verweigert)
@@ -4018,7 +4060,8 @@ function LiveLogin({ sb, fehler, onAngemeldet }) {
   const [fehl, setFehl] = useState(fehler);
   const [laeuft, setLaeuft] = useState(false);
   const [tablet, setTablet] = useState(false);
-  useEffect(() => { sbq(sb.from("abw_team_login").select("id,name").order("name")).then(setTeam).catch(e => setFehl("Keine Verbindung: " + e.message)); }, []);
+  const [codeStatus, setCodeStatus] = useState(null), [codeEingabe, setCodeEingabe] = useState(""), [codeRunde, setCodeRunde] = useState(0);
+  useEffect(() => { ladeLoginNamen().then(e => { if (e.code) { setCodeStatus(e.code); setTeam(null); } else { setCodeStatus(null); setTeam(e.namen); } }).catch(e => setFehl("Keine Verbindung: " + e.message)); }, [codeRunde]);
   async function pin(p) {
     setLaeuft(true); setFehl(null);
     const { error } = await sb.auth.signInWithPassword({ email: abwEmail(wahl.name), password: p + "-ghd" });
@@ -4037,7 +4080,12 @@ function LiveLogin({ sb, fehler, onAngemeldet }) {
       <p className="text-[11px] text-stone-500 uppercase tracking-[.14em] font-semibold text-center">Great Hair Day</p>
       <h1 className="text-2xl font-bold text-center mb-6">Zeitverwaltung</h1>
       {fehl && <div className="mb-4"><Hinweis ton="fehler">{fehl}</Hinweis></div>}
-      {!wahl ? <div className="bg-white rounded-[14px] border border-stone-200 divide-y divide-stone-100">
+      {codeStatus ? <form onSubmit={e => { e.preventDefault(); if (codeEingabe.trim()) { salonCodeMerken(codeEingabe.trim()); setCodeEingabe(""); setCodeRunde(n => n + 1); } }} className="bg-white rounded-[14px] border border-stone-200 p-6 space-y-4">
+        <Feld label="Salon-Code (einmal pro Gerät)"><input className={inputCls} type="password" autoComplete="off" value={codeEingabe} onChange={e => setCodeEingabe(e.target.value)} /></Feld>
+        {codeStatus === "falsch" && <Hinweis ton="fehler">Der Salon-Code stimmt nicht.</Hinweis>}
+        {codeStatus === "gesperrt" && <Hinweis ton="fehler">Zu viele Versuche. Bitte in 15 Minuten nochmal.</Hinweis>}
+        <Knopf type="submit" disabled={!codeEingabe.trim()}>Weiter</Knopf>
+      </form> : !wahl ? <div className="bg-white rounded-[14px] border border-stone-200 divide-y divide-stone-100">
         {!team ? <p className="p-4 text-sm text-stone-500">Lade …</p> : team.map(m => <button key={m.id} onClick={() => { setWahl(m); setFehl(null); }} className="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-stone-50">
           <Avatar name={m.name} klein /><span className="font-semibold">{m.name}</span></button>)}
       </div> : <div className="bg-white rounded-[14px] border border-stone-200 p-6">

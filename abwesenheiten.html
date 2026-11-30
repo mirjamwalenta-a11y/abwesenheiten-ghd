@@ -43,6 +43,48 @@ function abwEmail(name) {
   return name.trim().toLowerCase().replace(/\s+/g, ".") + ".abwesenheit@greathairday.at";
 }
 
+// ── „Wer bist du?“-Liste nur mit Salon-Code (supabase/20261130_abw_login_salon_code.sql) ──
+// Der Code wird einmal pro Gerät eingegeben und hier gemerkt; der Server gibt die
+// Namen nur mit richtigem Code heraus. Läuft auch, solange die Datenbank-Änderung
+// noch nicht ausgeführt ist (dann wie bisher über abw_team_login).
+// Ergebnis: {namen:[…]} oder {code:"noetig"|"falsch"|"gesperrt"}.
+const SALON_CODE_KEY = "ghd_salon_code", LOGIN_NAMEN_KEY = "ghd_login_namen";
+function salonCodeLesen() { try { return localStorage.getItem(SALON_CODE_KEY) || ""; } catch (e) { return ""; } }
+function salonCodeMerken(c) { try { if (c) localStorage.setItem(SALON_CODE_KEY, c); else localStorage.removeItem(SALON_CODE_KEY); } catch (e) {} }
+async function ladeLoginNamen() {
+  const code = salonCodeLesen();
+  const kopf = { "apikey": SB_KEY, "Authorization": `Bearer ${SB_KEY}`, "Content-Type": "application/json" };
+  let r, t;
+  try {
+    r = await fetch(`${SB_URL}/rest/v1/rpc/abw_login_namen`, { method: "POST", headers: kopf, body: JSON.stringify({ p_code: code }) });
+    t = await r.text();
+  } catch (e) {
+    // Kein Netz: zuletzt geladene Liste dieses Geräts (für die Offline-PIN),
+    // sonst die vom Offline-Speicher gemerkte alte Liste
+    try { const alt = JSON.parse(localStorage.getItem(LOGIN_NAMEN_KEY) || "null"); if (alt && alt.length) return { namen: alt }; } catch (e2) {}
+    try { const a = await fetch(`${SB_URL}/rest/v1/abw_team_login?select=id,name,role&order=name`, { headers: kopf }); if (a.ok) { const l = JSON.parse(await a.text() || "[]"); if (l.length) return { namen: l }; } } catch (e3) {}
+    throw e;
+  }
+  if (r.status === 404 || /PGRST202|Could not find the function/i.test(t)) {
+    // Datenbank noch ohne Salon-Code: wie bisher
+    const a = await fetch(`${SB_URL}/rest/v1/abw_team_login?select=id,name,role&order=name`, { headers: kopf });
+    const at = await a.text();
+    if (!a.ok) throw new Error(at);
+    const l = at ? JSON.parse(at) : [];
+    try { if (l.length) localStorage.setItem(LOGIN_NAMEN_KEY, JSON.stringify(l)); } catch (e) {}
+    return { namen: l };
+  }
+  if (!r.ok) {
+    if (/zu_viele_versuche/.test(t)) return { code: "gesperrt" };
+    if (/salon_code_nicht_eingerichtet/.test(t)) throw new Error("Der Salon-Code ist noch nicht eingerichtet. Bitte die Inhaberin fragen.");
+    throw new Error(t);
+  }
+  const namen = t ? JSON.parse(t) : [];
+  if (!namen.length) return { code: code ? "falsch" : "noetig" };
+  try { localStorage.setItem(LOGIN_NAMEN_KEY, JSON.stringify(namen)); } catch (e) {}
+  return { namen };
+}
+
 async function sb(path, opts = {}) {
   const { data: { session } } = await sbAuth.auth.getSession();
   const isWrite = opts.method && opts.method !== 'GET';
@@ -80,7 +122,7 @@ let _aktuellerUser = null;
 function _istChefin() { return !!(_aktuellerUser && _aktuellerUser.role === "owner"); }
 
 const api = {
-  getTeamPublic: () => sb("abw_team_login?order=name"),
+  getTeamPublic: () => ladeLoginNamen(),
   // abw_team_scoped maskiert Urlaubsstände/Eintrittsdatum fremder Zeilen serverseitig
   // (siehe rls_haertung_abw_team_spalten.sql) — die eigene Zeile und die Chefin sehen
   // dort weiterhin alles, ganz ohne dass der Client seine eigene Identität mitschicken muss.
@@ -251,6 +293,28 @@ function Lade({text}) {
     <div className="w-8 h-8 border-2 border-stone-300 border-t-stone-800 rounded-full animate-spin"/>
     <p className="text-sm text-stone-400">{text||"Wird geladen…"}</p>
   </div>;
+}
+
+// ─── SALON-CODE (einmal pro Gerät, vor der Namensliste) ────────────────────────
+function SalonCode({status, onCode}) {
+  const [c, setC] = useState("");
+  return (
+    <Shell><div className="flex flex-col justify-center min-h-screen px-6 py-12">
+      <div className="mb-10">
+        <p className="text-xs text-stone-400 uppercase tracking-widest mb-1">Great Hair Day</p>
+        <h1 className="text-2xl font-bold text-stone-900">Abwesenheiten</h1>
+        <p className="text-stone-500 text-sm mt-1">Salon-Code eingeben</p>
+      </div>
+      <form onSubmit={e=>{e.preventDefault(); if (c.trim()) onCode(c.trim());}} className="flex flex-col gap-3">
+        <input type="password" autoComplete="off" value={c} onChange={e=>setC(e.target.value)} placeholder="Salon-Code"
+          className="bg-white border border-stone-200 rounded-xl px-4 py-3.5 text-sm text-stone-900"/>
+        {status==="falsch" && <p className="text-rose-500 text-sm">Der Salon-Code stimmt nicht.</p>}
+        {status==="gesperrt" && <p className="text-rose-500 text-sm">Zu viele Versuche. Bitte in 15 Minuten nochmal.</p>}
+        <button type="submit" className="bg-stone-900 text-white rounded-xl px-5 py-3 text-sm font-semibold">Weiter</button>
+      </form>
+      <p className="text-center text-xs text-stone-300 mt-8">Den Code bekommst du von der Inhaberin. Einmal pro Gerät.</p>
+    </div></Shell>
+  );
 }
 
 // ─── LOGIN ────────────────────────────────────────────────────────────────────
@@ -1387,6 +1451,7 @@ function AnfrageKarte({anfrage, showDate}) {
 // ─── HAUPT APP ────────────────────────────────────────────────────────────────
 function App() {
   const [ladeStatus, setLadeStatus] = useState("laden");
+  const [codeStatus, setCodeStatus] = useState(null);
   const [ladeFehler, setLadeFehler] = useState(null);
   const [user, setUser] = useState(null);
   const [team, setTeam] = useState([]);
@@ -1409,7 +1474,9 @@ function App() {
   async function ladeOeffentlich() {
     setLadeStatus("laden");
     try {
-      const t = await api.getTeamPublic();
+      const erg = await api.getTeamPublic();
+      if (erg.code) { setCodeStatus(erg.code); setLadeStatus("code"); return; }
+      const t = erg.namen;
       setTeam(t||[]);
       // Rücksprung aus der Zeitverwaltung: bestehende Supabase-Sitzung weiterverwenden (keine neue PIN)
       if (/[?&]zurueck\b/.test(location.search)) {
@@ -1466,6 +1533,7 @@ function App() {
     <button onClick={()=>{setLadeFehler(null);user?laden():ladeOeffentlich();}} className="bg-stone-900 text-white rounded-xl px-5 py-2.5 text-sm font-semibold mt-2">Nochmal versuchen</button>
   </div></Shell>;
 
+  if (!user && ladeStatus==="code") return <SalonCode status={codeStatus} onCode={c=>{ salonCodeMerken(c); setLadeStatus("laden"); ladeOeffentlich(); }}/>;
   if (!user) return <Login team={team} onLogin={setUser}/>;
 
   if (user.role==="owner"&&ersterStart) return <Shell>
