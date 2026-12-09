@@ -374,6 +374,9 @@ function ausserhalbOeffnung(oz, i, t) { if (!t) return false; const o = oz?.[i];
 // sonst muss die Pause gestempelt werden und fehlende Pausen werden als Fehler gezeigt.
 function autoPauseAktiv(e) { return !!(e.autoPause && e.pausenVereinbarung); }
 const AUTO_TEXT = { kommen: "Kommen", gehen: "Gehen", pause: "Pause", tag: "ganzer Tag" };
+// Automatisch ergänztes Gehen/Pause wird nicht mehr angezeigt (gilt als normal, wirkt sonst wie ein Vorwurf).
+// Gespeichert bleibt es trotzdem in z.auto und im Protokoll.
+const autoSichtbar = z => (z?.auto || []).filter(x => x !== "gehen" && x !== "pause");
 
 function sollMin(db, ma, d) {
   if (!beschaeftigt(ma, d) || feiertag(d)) return 0;
@@ -1515,7 +1518,7 @@ function Dashboard({ ctx }) {
             <li className="px-5 py-3 flex justify-between gap-2 cursor-pointer hover:bg-stone-50" onClick={() => setSeite("urlaub")}><span>Urlaubs- & Abwesenheitsanträge</span><b className="tabular">{offenAntraege.length}</b></li>
             <li className="px-5 py-3 flex justify-between gap-2 cursor-pointer hover:bg-stone-50" onClick={() => setSeite("zeit")}><span>Zeitkorrekturen prüfen</span><b className="tabular">{offenKorr.length}</b></li>
             <li className="px-5 py-3 flex justify-between gap-2 cursor-pointer hover:bg-stone-50" onClick={() => setSeite("auswertung")}><span>Monatsabschluss {fmtMonat(vormonat)}</span><b className="tabular">{offeneAbschluesse.length} offen</b></li>
-            <li className="px-5 py-3 flex justify-between gap-2 cursor-pointer hover:bg-stone-50" onClick={() => setSeite("zeit")}><span>Automatisch ergänzt (7 Tage) – prüfen</span><b className="tabular">{db.zeiten.filter(z => z.auto?.length && z.datum >= addTage(h, -7) && aktiveTeam.some(m => m.id === z.maId)).length}</b></li>
+            <li className="px-5 py-3 flex justify-between gap-2 cursor-pointer hover:bg-stone-50" onClick={() => setSeite("zeit")}><span>Automatisch ergänzt (7 Tage) – prüfen</span><b className="tabular">{db.zeiten.filter(z => autoSichtbar(z).length && z.datum >= addTage(h, -7) && aktiveTeam.some(m => m.id === z.maId)).length}</b></li>
             {istAdmin(user) && (h.slice(5) >= "12-15" || h.slice(5) <= "01-31") && <li className="px-5 py-3 flex justify-between gap-2 cursor-pointer hover:bg-stone-50" onClick={() => setSeite("auswertung")}><span>📒 Jahresabschluss {h.slice(5) <= "01-31" ? parseInt(h) - 1 : parseInt(h)} an den Steuerberater</span><b>→</b></li>}
             <li className="px-5 py-3 flex justify-between gap-2 cursor-pointer hover:bg-stone-50" onClick={() => setSeite("krank")}><span>AU-Bestätigungen ausständig</span><b className="tabular">{db.abwesenheiten.filter(a => KRANK_ARTEN.includes(a.art) && wirksam(a) && !a.au && aktiveTeam.some(m => m.id === a.maId)).length}</b></li>
           </ul>
@@ -1697,7 +1700,7 @@ function Monatsabschluss({ ctx, ma, monat, summeMonat, konto }) {
   const vorbei = monat < monatKey(heute());
   const offeneKorr = db.korrekturen.filter(k => k.maId === ma.id && k.status === "offen" && monatKey(k.datum) === monat).length;
   const laufend = db.zeiten.some(z => z.maId === ma.id && monatKey(z.datum) === monat && !z.ende);
-  const autoTage = db.zeiten.filter(z => z.maId === ma.id && monatKey(z.datum) === monat && z.auto?.length).length;
+  const autoTage = db.zeiten.filter(z => z.maId === ma.id && monatKey(z.datum) === monat && autoSichtbar(z).length).length;
   const darfAbschliessen = darfVerwalten(user, ma) || (istAdmin(user) && ma.id === user.id);
   const [grund, setGrund] = useState(null);
 
@@ -1803,7 +1806,7 @@ function Zeiterfassung({ ctx }) {
                   {beantragt && !t.a && <span className="text-xs text-amber-700">{ARTEN[beantragt.art].label} beantragt</span>}
                   {korr && <Badge status="offen">Korrektur offen</Badge>}
                   {t.z?.quelle === "korrektur" || t.z?.quelle === "manuell" ? <span className="text-[11px] text-stone-500" title="Manuell erfasst oder korrigiert – siehe Protokoll">✎</span> : null}
-                  {t.z?.auto?.length ? <span className="inline-flex items-center rounded px-1.5 py-0.5 text-[11px] font-medium bg-amber-50 text-amber-800 ring-1 ring-inset ring-amber-200" title="Nicht gestempelt – laut Dienstplan eingetragen">auto: {t.z.auto.map(x => AUTO_TEXT[x]).join(", ")}</span> : null}
+                  {autoSichtbar(t.z).length ? <span className="inline-flex items-center rounded px-1.5 py-0.5 text-[11px] font-medium bg-amber-50 text-amber-800 ring-1 ring-inset ring-amber-200" title="Nicht gestempelt – laut Dienstplan eingetragen">auto: {autoSichtbar(t.z).map(x => AUTO_TEXT[x]).join(", ")}</span> : null}
                   {hw.map((x, i) => <span key={i} title={x.text} className={`inline-flex ${x.stufe === "fehler" ? "text-rose-600" : "text-amber-600"}`}><Icon n="warnung" className="w-4 h-4" /></span>)}
                   {!t.z && !t.a && t.soll > 0 && t.zaehlt && <span className="text-xs text-rose-700">fehlt</span>}
                 </div>
@@ -1876,7 +1879,7 @@ async function zeitenExcel(db, user, liste, monat) {
     tage.forEach(d => {
       if (!beschaeftigt(m, d)) return;
       const t = tagInfo(db, m, d);
-      const info = [t.z?.auto?.length ? `auto: ${t.z.auto.map(x => AUTO_TEXT[x]).join(", ")}` : "", t.z?.quelle === "korrektur" || t.z?.quelle === "manuell" ? "korrigiert" : "",
+      const info = [autoSichtbar(t.z).length ? `auto: ${autoSichtbar(t.z).map(x => AUTO_TEXT[x]).join(", ")}` : "", t.z?.quelle === "korrektur" || t.z?.quelle === "manuell" ? "korrigiert" : "",
         !t.z && !t.a && t.soll > 0 && t.zaehlt && d <= heute() ? "fehlt" : "", t.z?.notiz || ""].filter(Boolean).join(" · ");
       rows.push([fmtD(d), WT[wd(d)], t.z?.beginn || "", t.z?.ende || "", t.z ? t.z.pause : "", t.z || t.gut ? h2(t.ist + t.gut) : "", t.soll ? h2(t.soll) : "", t.zaehlt && (t.soll || t.ist) ? h2(t.saldo) : "",
         t.a ? ARTEN[t.a.art].label + (teilTag(t.a) ? ` (${abwZusatz(t.a)})` : "") : "", t.ft?.name || "", info, pruefeTag(db, m, d).map(x => x.text).join(" | ")]);
@@ -2871,7 +2874,7 @@ function Auswertungen({ ctx }) {
   const vorbei = monat < monatKey(heute());
   const abschliessbar = zeilen.filter(z => !z.ab?.abgeschlossenAm && (darfVerwalten(user, z.m) || (istAdmin(user) && z.m.id === user.id)));
   const blockiert = z => db.korrekturen.some(k => k.maId === z.m.id && k.status === "offen" && monatKey(k.datum) === monat) || db.zeiten.some(q => q.maId === z.m.id && monatKey(q.datum) === monat && !q.ende);
-  const autoImMonat = db.zeiten.filter(q => q.auto?.length && monatKey(q.datum) === monat && liste.some(m => m.id === q.maId)).length;
+  const autoImMonat = db.zeiten.filter(q => autoSichtbar(q).length && monatKey(q.datum) === monat && liste.some(m => m.id === q.maId)).length;
   function alleAbschliessen() {
     const ok = abschliessbar.filter(z => !blockiert(z));
     ctx.aendern(n => ok.forEach(z => {
@@ -2894,13 +2897,13 @@ function Auswertungen({ ctx }) {
     const uebersicht = [[`${db.einstellungen.firmenname} · Zeitverwaltung`], [`Zeitraum: ${zr}`], [`Erstellt am ${new Date().toLocaleString("de-AT")} von ${user.name}`], [],
       ["Personalnr", "Name", "Dienstplan", "Soll (h)", "Ist (h)", "Abwesenheit angerechnet (h)", "Saldo (h)", "Zeitkonto (h)", "Urlaubstage", "Resturlaub", "Krankenstand (Kalendertage)", "Sonstige Abwesenheit (Kalendertage)", "Automatisch ergänzte Tage", ...(ansicht === "monat" ? ["Monatsabschluss"] : [])],
       ...zeilen.map(z => [z.m.personalnr, z.m.name, modellVon(db, z.m).name, h2(z.s.soll), h2(z.s.ist), h2(z.s.gut), h2(z.s.saldo), h2(z.konto), z.urlaubZr, z.uk.rest, z.krank, z.sonst,
-        db.zeiten.filter(q => q.maId === z.m.id && q.datum >= von && q.datum <= bis && q.auto?.length).length,
+        db.zeiten.filter(q => q.maId === z.m.id && q.datum >= von && q.datum <= bis && autoSichtbar(q).length).length,
         ...(ansicht === "monat" ? [z.ab?.abgeschlossenAm ? `abgeschlossen am ${fmtD(z.ab.abgeschlossenAm)}` : z.ab?.bestaetigtAm ? "bestätigt" : "offen"] : [])])];
     const tageZ = [["Personalnr", "Name", "Datum", "Wochentag", "Beginn", "Ende", "Pause (min)", "Ist (h)", "Soll (h)", "Saldo (h)", "Abwesenheit", "Feiertag", "Automatisch ergänzt", "Hinweise AZG/KJBG"]];
     liste.forEach(m => tageZw(von, bisKonto).forEach(d => {
       if (!beschaeftigt(m, d)) return;
       const t = tagInfo(db, m, d); if (!t.z && !t.a && !t.soll) return;
-      tageZ.push([m.personalnr, m.name, fmtD(d), WT[wd(d)], t.z?.beginn || "", t.z?.ende || "", t.z ? t.z.pause : "", h2(t.ist), h2(t.soll), h2(t.saldo), t.a ? ARTEN[t.a.art].label + (teilTag(t.a) ? ` (${abwZusatz(t.a)})` : "") : "", t.ft?.name || "", (t.z?.auto || []).map(x => AUTO_TEXT[x]).join(", "), pruefeTag(db, m, d).map(x => x.text).join(" | ")]);
+      tageZ.push([m.personalnr, m.name, fmtD(d), WT[wd(d)], t.z?.beginn || "", t.z?.ende || "", t.z ? t.z.pause : "", h2(t.ist), h2(t.soll), h2(t.saldo), t.a ? ARTEN[t.a.art].label + (teilTag(t.a) ? ` (${abwZusatz(t.a)})` : "") : "", t.ft?.name || "", autoSichtbar(t.z).map(x => AUTO_TEXT[x]).join(", "), pruefeTag(db, m, d).map(x => x.text).join(" | ")]);
     }));
     const abwZ = [["Personalnr", "Name", "Art", "Von", "Bis", "Kalendertage", "Urlaubstage", "Status", "AU-Bestätigung", "Notiz"],
       ...db.abwesenheiten.filter(a => a.status !== "storniert" && liste.some(m => m.id === a.maId) && a.von <= bis && (a.bis || heute()) >= von).sort((a, b) => a.von.localeCompare(b.von)).map(a => {
@@ -3128,7 +3131,7 @@ function zeitberichtDaten(db, m, monat) {
   const kontoVorher = zeitkonto(db, m, addTage(tage[0], -1)), kontoJetzt = zeitkonto(db, m, bisD);
   const plan = WT.map((t, i) => { const x = planAusModell(modellVon(db, m), i, tage[0]); return x ? `${t} ${x.b}–${x.e}${x.p ? ` (${pauseTxt(x)})` : ""}` : null; }).filter(Boolean).join(" · ");
   const code = t => [t.ft && t.ft.name, t.a ? `${ARTEN[t.a.art].kurz} ${ARTEN[t.a.art].label}${teilTag(t.a) ? ` (${abwZusatz(t.a)})` : ""}` : null,
-    t.z?.auto?.length ? `auto: ${t.z.auto.map(x => AUTO_TEXT[x]).join(", ")}` : null,
+    autoSichtbar(t.z).length ? `auto: ${autoSichtbar(t.z).map(x => AUTO_TEXT[x]).join(", ")}` : null,
     t.z?.quelle === "korrektur" || t.z?.quelle === "manuell" ? "korrigiert" : null,
     t.z?.roh ? `gestempelt ${t.z.roh.beginn || t.z.beginn}–${t.z.roh.ende || t.z.ende || ""}, gerundet` : null, t.z?.notiz || null].filter(Boolean).join(" · ");
   return { ab, wochen, sum, gesamt, abw, arztMin, uk, kontoVorher, kontoJetzt, plan, code };
@@ -3603,7 +3606,7 @@ function MeineZeiten({ ctx }) {
         <div className="flex-1 min-w-0">
           {t.z ? <div className="text-sm tabular">{t.z.beginn} – {t.z.ende || <span className="text-emerald-700 font-medium">im Dienst</span>}{t.z.pause ? <span className="text-xs text-stone-500"> · Pause {t.z.pause}′</span> : null}</div> : null}
           {t.a ? <div className="mt-0.5"><ArtChip art={t.a.art} halb={abwZusatz(t.a)} /></div> : !t.z && t.ft ? <div className="text-xs text-stone-500">{t.ft.name}</div> : !t.z ? <div className={`text-xs ${t.d === h ? "text-stone-500" : "text-rose-700"}`}>{t.d === h ? "heute – noch offen" : "nicht gestempelt"}</div> : null}
-          {t.z?.auto?.length ? <div className="text-[11px] text-amber-700">automatisch eingetragen</div> : null}
+          {autoSichtbar(t.z).length ? <div className="text-[11px] text-amber-700">automatisch eingetragen</div> : null}
           {offeneKorr.some(k => k.datum === t.d) && <div className="text-[11px] text-amber-700">Änderung beantragt</div>}
         </div>
         <div className="text-right text-sm font-semibold tabular w-14">{t.z || t.gut ? fmtH(t.ist + t.gut) : ""}</div>
