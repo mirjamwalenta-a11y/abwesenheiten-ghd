@@ -172,7 +172,10 @@ const api = {
   // abw_is_owner() abgesichert (login_konto_sync.sql).
   setLogin: (id, pin) => {
     if (!_istChefin()) return Promise.reject(new Error("Nur die Chefin darf Logins einrichten."));
-    return ghdRpc("abw_login_setzen", { p_person: id, p_pin: pin });
+    return ghdRpc("abw_login_setzen", { p_person: id, p_pin: pin }).catch(e => {
+      let m = e.message; try { m = JSON.parse(m).message || m; } catch (x) {}   // lesbare Meldung statt JSON
+      throw new Error(m);
+    });
   },
   // Ausgeschiedene werden markiert statt gelöscht: ihre Anfragen (Urlaub, Krankenstand)
   // bleiben so für die Jahreskontrolle erhalten. Serverseitig erkennt
@@ -336,11 +339,12 @@ function Login({team, onLogin}) {
 
   async function tapPin(v) {
     if (v==="del") { setPin(p=>p.slice(0,-1)); setErr(false); return; }
-    const n = pin+v; if (n.length>4) return;
+    // Neue PINs haben 6 Ziffern; alte mit 4 Ziffern gelten weiter und werden mit OK bestätigt
+    const n = v==="ok" ? pin : pin+v; if (n.length>6) return;
     setPin(n); setErr(false);
-    if (n.length===4) {
+    if (n.length===6 || v==="ok") {
       const { error } = await sbAuth.auth.signInWithPassword({ email: abwEmail(sel.name), password: n+"-ghd" });
-      if (!error) { setTimeout(()=>onLogin(sel),150); }
+      if (!error) { setTimeout(()=>onLogin(sel),150); window.ghdSitzung?.neuePin?.(n, a=>sbAuth.rpc("abw_eigene_pin_setzen", a)); }
       else if (!navigator.onLine || error.name==="AuthRetryableFetchError" || error.status===0 || /fetch|network|load failed/i.test(String(error.message||""))) {
         // Kein Netz: nicht „PIN falsch“ zeigen, sondern – falls vorhanden – mit der Offline-PIN entsperren
         setPin("");
@@ -383,19 +387,20 @@ function Login({team, onLogin}) {
         <span className="w-16 h-16 rounded-full bg-stone-900 text-white text-2xl font-bold flex items-center justify-center mb-4">{sel.name[0]}</span>
         <p className="text-xl font-bold text-stone-900">{sel.name}</p>
         <p className="text-stone-400 text-sm mt-1">PIN eingeben</p>
+        <p className="text-xs text-stone-400 mt-1">Alte PIN mit 4 Ziffern? Danach auf OK tippen.</p>
       </div>
       <div className="flex justify-center gap-4 mb-8">
-        {[0,1,2,3].map(i=>(
+        {[0,1,2,3,4,5].map(i=>(
           <div key={i} className={`w-4 h-4 rounded-full border-2 transition-all ${err?"border-rose-400 bg-rose-400":i<pin.length?"border-stone-900 bg-stone-900":"border-stone-300"}`}/>
         ))}
       </div>
       {err && <p className="text-center text-rose-500 text-sm mb-4">Falscher PIN.</p>}
       <div className="grid grid-cols-3 gap-3 max-w-xs mx-auto w-full">
         {["1","2","3","4","5","6","7","8","9","","0","del"].map((k,i)=>(
-          k===""?<div key={i}/>:
-          <button key={i} onClick={()=>tapPin(k)}
+          k===""&&pin.length!==4?<div key={i}/>:
+          <button key={i} onClick={()=>tapPin(k||"ok")}
             className={`h-14 rounded-2xl text-xl font-semibold transition-all active:scale-95 ${k==="del"?"text-stone-500 hover:bg-stone-100":"bg-white border border-stone-200 text-stone-900 hover:border-stone-400"}`}>
-            {k==="del"?"⌫":k}
+            {k==="del"?"⌫":k||"OK"}
           </button>
         ))}
       </div>
@@ -1061,13 +1066,14 @@ function PersonKarte({person, onUpdate}) {
   const tage = nxt ? Math.ceil((nxt-new Date())/(1000*60*60*24)) : null;
 
   async function save() {
+    if (pin && pin.length!==6) { alert("PIN muss 6 Ziffern haben."); return; }
     setSaving(true);
     try {
       const d = { urlaub_anspruch: parseInt(anspruch)||0, urlaub_verbraucht: parseInt(verbraucht)||0, eintrittsdatum: eintritt||null };
-      if (pin.length===4) { await api.setLogin(person.id, pin); d.pin = pin; }
+      if (pin) await api.setLogin(person.id, pin);
       await api.updatePerson(person.id, d);
       onUpdate(d);
-      if (pin.length===4) setPin("");
+      setPin("");
       setSaved(true); setTimeout(()=>setSaved(false),2000);
     } catch(e) { alert("Fehler: "+e.message); }
     setSaving(false);
@@ -1086,7 +1092,7 @@ function PersonKarte({person, onUpdate}) {
       </div>
       <div className="flex-1">
         <p className="text-xs text-stone-400 mb-1">Neuer PIN</p>
-        <input type="password" maxLength={4} value={pin} placeholder="••••"
+        <input type="password" maxLength={6} value={pin} placeholder="6 Ziffern"
           onChange={e=>{setPin(e.target.value.replace(/[^0-9]/g,""));setSaved(false);}}
           className="w-full border border-stone-200 rounded-xl px-2 py-2 text-sm font-bold text-stone-900 focus:outline-none focus:border-stone-600"/>
       </div>
@@ -1126,11 +1132,11 @@ function OwnerPinKarte({person, onUpdate}) {
   const [saving, setSaving] = useState(false);
 
   async function save() {
-    if (pin && pin.length!==4) { alert("PIN muss 4 Ziffern haben."); return; }
+    if (pin && pin.length!==6) { alert("PIN muss 6 Ziffern haben."); return; }
     setSaving(true);
     try {
       const d = { urlaub_anspruch: parseInt(anspruch)||0, urlaub_verbraucht: parseInt(verbraucht)||0 };
-      if (pin.length===4) { await api.setLogin(person.id, pin); d.pin = pin; }
+      if (pin) await api.setLogin(person.id, pin);
       await api.updatePerson(person.id, d);
       onUpdate(d);
       setPin("");
@@ -1160,7 +1166,7 @@ function OwnerPinKarte({person, onUpdate}) {
       </div>
     </div>
     <div className="flex gap-2">
-      <input type="password" maxLength={4} value={pin} placeholder="Neuer PIN (leer = unverändert)"
+      <input type="password" maxLength={6} value={pin} placeholder="Neuer PIN (leer = unverändert)"
         onChange={e=>setPin(e.target.value.replace(/[^0-9]/g,""))}
         className="flex-1 border border-stone-200 rounded-xl px-3 py-2 text-sm font-bold text-stone-900 focus:outline-none focus:border-stone-600"/>
       <button onClick={save} disabled={saving}
@@ -1179,7 +1185,7 @@ function NeueMitarbeiterinKarte({onAdd}) {
 
   async function save() {
     if (!name.trim()) { alert("Name eingeben."); return; }
-    if (pin.length!==4) { alert("PIN muss 4 Ziffern haben."); return; }
+    if (pin.length!==6) { alert("PIN muss 6 Ziffern haben."); return; }
     setSaving(true);
     try {
       const id = name.trim().toLowerCase().replace(/\s+/g,"-").replace(/[^a-z0-9-]/g,"");
@@ -1204,8 +1210,8 @@ function NeueMitarbeiterinKarte({onAdd}) {
         className="w-full border border-stone-200 rounded-xl px-3 py-2 text-sm text-stone-900 focus:outline-none focus:border-stone-600"/>
     </div>
     <div>
-      <p className="text-xs text-stone-400 mb-1">PIN (4 Ziffern)</p>
-      <input type="password" maxLength={4} value={pin} onChange={e=>setPin(e.target.value.replace(/[^0-9]/g,""))} placeholder="••••"
+      <p className="text-xs text-stone-400 mb-1">PIN (6 Ziffern)</p>
+      <input type="password" maxLength={6} value={pin} onChange={e=>setPin(e.target.value.replace(/[^0-9]/g,""))} placeholder="••••••"
         className="w-full border border-stone-200 rounded-xl px-3 py-2 text-sm font-bold text-stone-900 focus:outline-none focus:border-stone-600"/>
     </div>
     <div className="flex gap-2">
@@ -1218,6 +1224,9 @@ function NeueMitarbeiterinKarte({onAdd}) {
 }
 
 function Einstellungen({team, setTeam, schliesztage, setSchliesztage, warnschwelle, setWarnschwelle, sperrzeiten, setSperrzeiten}) {
+  // Wer hat noch eine alte PIN? (Server gibt die Liste nur der Chefin, ohne Migration: nichts)
+  const [pinOffen, setPinOffen] = useState([]);
+  useEffect(()=>{ sbAuth.rpc("abw_pin_offen").then(r=>setPinOffen(r.error?[]:r.data||[]), ()=>{}); }, [team]);
   const [tab, setTab] = useState("personen");
   const [neuTag, setNeuTag] = useState("");
   const [tagErr, setTagErr] = useState("");
@@ -1279,6 +1288,7 @@ function Einstellungen({team, setTeam, schliesztage, setSchliesztage, warnschwel
 
     {tab==="personen"&&<div className="flex flex-col gap-3">
       <p className="text-xs text-stone-400 px-1">PIN, Eintrittsdatum und Urlaubstage anpassen. Mitarbeitende hinzufügen oder als ausgeschieden markieren.</p>
+      {pinOffen.length>0&&<p className="text-xs text-stone-400 px-1">Noch mit alter PIN (4 Ziffern): <span className="font-semibold">{pinOffen.join(", ")}</span></p>}
 
       {/* Inhaberin eigener PIN */}
       {team.filter(p=>p.role==="owner").map(p=>(
@@ -1333,12 +1343,12 @@ function Einstellungen({team, setTeam, schliesztage, setSchliesztage, warnschwel
         ))}
       </>}
 
-      <NeueMitarbeiterinKarte onAdd={async(d)=>{
+      <NeueMitarbeiterinKarte onAdd={async({pin, ...d})=>{   // PIN nie in abw_team speichern, nur im Login
         const r = await api.addPerson(d);
         setTeam(prev=>[...prev, r[0]]);
         // Die Person existiert jetzt schon — bei einem Fehler nicht werfen, sonst
         // würde ein zweiter Versuch sie doppelt anlegen.
-        try { await api.setLogin(r[0].id, d.pin); }
+        try { await api.setLogin(r[0].id, pin); }
         catch(e) { alert(`${d.name} wurde angelegt, aber der Login konnte nicht eingerichtet werden:\n${e.message}\n\nBitte in ihrer Karte die PIN nochmal eingeben und speichern.`); }
       }}/>
     </div>}

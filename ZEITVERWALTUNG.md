@@ -88,7 +88,7 @@ Das Skript wurde lokal gegen eine nachgebaute Supabase-Umgebung getestet (zweima
 
 ## 4. Stempeln: Handy und Tablet
 
-Beide Wege laufen parallel und schreiben in dieselben Arbeitszeiten. Jede Person hat **eine** PIN – dieselbe wie in der Abwesenheiten-App.
+Beide Wege laufen parallel und schreiben in dieselben Arbeitszeiten. Jede Person hat **eine** PIN – dieselbe wie in der Abwesenheiten-App. Neue PINs haben 6 Ziffern; alte mit 4 Ziffern gelten weiter, bis die Person eine neue festlegt (`supabase/20261222_pin_6_stellig.sql`).
 
 **Handy** – Person wählt sich aus, gibt die PIN ein (Supabase-Login wie in der Abwesenheiten-App), die Anmeldung bleibt gespeichert. Gestempelt wird über `zeit_stempeln()`; die Person kann nur für sich selbst stempeln.
 

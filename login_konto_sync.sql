@@ -15,6 +15,9 @@
 --  Die Funktion kann ausschließlich Konten nach dem Muster
 --  *.abwesenheit@greathairday.at anfassen, keine anderen Supabase-Konten.
 --
+--  ÜBERHOLT seit supabase/20261222_pin_6_stellig.sql (neue PINs: 6 Ziffern).
+--  Diese Datei nicht mehr ausführen – sie würde die 4-stelligen PINs zurückholen.
+--
 --  Im Supabase SQL-Editor ausführen. Sicher mehrfach ausführbar.
 --  Voraussetzung: rls_haertung_abwesenheit.sql (abw_is_owner()).
 -- ════════════════════════════════════════════════════════════

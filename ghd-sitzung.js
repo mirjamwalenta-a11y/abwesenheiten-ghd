@@ -249,6 +249,39 @@
     nein.onclick = function () { ls(SPAETER_KEY, String(Date.now())); d.huelle.remove(); hinweisWeg(); };
     setTimeout(function () { p1.focus(); }, 50);
   }
+  // Umstieg auf 6-stellige PINs (supabase/20261222_pin_6_stellig.sql): Wer sich noch mit 4 Ziffern
+  // anmeldet, kann gleich selbst eine neue PIN festlegen; „Später“ fragt am nächsten Tag wieder.
+  // Geprüft wird am Server. rpc(args) ruft abw_eigene_pin_setzen auf → Promise {data, error}.
+  var NEU_SPAETER = 'ghd-neue-pin-spaeter';
+  function neuePin(alt, rpc) {
+    var heute = new Date().toDateString();
+    if (!alt || alt.length !== 4 || ls(NEU_SPAETER) === heute) return;
+    var d = dialog('ghd-neue-pin', 'Neue PIN mit 6 Ziffern',
+      'Bitte leg jetzt deine neue PIN fest. Sie gilt für Abwesenheiten, Zeitverwaltung und das Stempel-Tablet. Deine Offline-PIN bleibt gleich.');
+    var p1 = pinFeld('Neue PIN'), p2 = pinFeld('PIN wiederholen');
+    p1.maxLength = p2.maxLength = 6;
+    var fehler = el('div', 'color:#b91c1c;font-size:13px;min-height:18px;margin-top:6px');
+    var ok = knopf('PIN speichern', true), nein = knopf('Später');
+    [p1, p2, fehler, ok, nein].forEach(function (x) { d.box.appendChild(x); });
+    ok.onclick = async function () {
+      if (!/^\d{6}$/.test(p1.value)) { fehler.textContent = 'Bitte genau 6 Ziffern.'; return; }
+      if (p1.value !== p2.value) { fehler.textContent = 'Die beiden PINs sind nicht gleich.'; return; }
+      ok.disabled = true; ok.textContent = 'Einen Moment …'; fehler.textContent = '';
+      var f = '';
+      try {
+        var r = await rpc({ p_alt: alt, p_neu: p1.value });
+        if (r.error) f = r.error.code === 'PGRST202' ? 'Die neuen PINs sind noch nicht eingerichtet. Bitte später nochmal.' : 'Ging nicht: ' + r.error.message;
+        else if (!r.data || !r.data.ok) f = (r.data && r.data.fehler) || 'Ging nicht. Bitte nochmal.';
+      } catch (e) { f = 'Ging nicht: ' + e.message; }
+      ok.disabled = false; ok.textContent = 'PIN speichern';
+      if (f) { fehler.textContent = f; return; }
+      d.box.textContent = '';
+      d.box.appendChild(el('div', 'font-weight:700;font-size:18px;margin-bottom:6px', 'Neue PIN gespeichert ✓'));
+      d.box.appendChild(el('div', 'color:#57534e;font-size:14px', 'Ab jetzt meldest du dich mit deinen 6 Ziffern an.'));
+      var zu = knopf('Fertig', true); zu.onclick = function () { d.huelle.remove(); }; d.box.appendChild(zu);
+    };
+    nein.onclick = function () { ls(NEU_SPAETER, heute); d.huelle.remove(); };
+  }
   function hinweisWeg() { var h = document.getElementById('ghd-pin-hinweis'); if (h) h.remove(); }
   function pinHinweisZeigen() {
     if (document.getElementById('ghd-pin-hinweis')) return;
@@ -365,6 +398,7 @@
     // Abmelden wie nach 15 min (mit Offline-Tresor, falls PIN festgelegt) – für Apps mit eigener Abmelde-Zeit
     sperren: abmelden,
     offlinePinFestlegen: pinEinrichtenZeigen,
+    neuePin: neuePin,
     offlineEntsperren: offlineEntsperren,
     offlineEntsperrt: function () { try { return sessionStorage.getItem(ENTSPERRT) === '1'; } catch (e) { return false; } },
     tresorVorhanden: tresorDa,
