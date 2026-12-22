@@ -1208,21 +1208,22 @@ function csvExport(dateiname, zeilen) {
 }
 
 // ─── PIN-EINGABE (wie Abwesenheiten-App) ─────────────────────────────────────
-// Testversion: jede 4-stellige PIN wird angenommen. Im echten Betrieb prüft ausschließlich der
+// Neue PINs haben 6 Ziffern; alte mit 4 Ziffern gelten weiter und werden mit OK bestätigt.
+// Testversion: jede PIN wird angenommen. Im echten Betrieb prüft ausschließlich der
 // Server (Supabase-Login bzw. zeit_terminal_stempeln) – nie der Browser.
 function PinFeld({ onFertig, dunkel }) {
   const [pin, setPin] = useState("");
   function tipp(k) {
     if (k === "del") { setPin(p => p.slice(0, -1)); return; }
-    const n = pin + k; if (n.length > 4) return;
+    const n = k === "ok" ? pin : pin + k; if (n.length > 6) return;
     setPin(n);
-    if (n.length === 4) setTimeout(() => { onFertig(n); setPin(""); }, 150);
+    if (n.length === 6 || k === "ok") setTimeout(() => { onFertig(n); setPin(""); }, 150);
   }
   return <div>
-    <div className="flex justify-center gap-4 mb-6">{[0, 1, 2, 3].map(i => <div key={i} className={`w-4 h-4 rounded-full border-2 transition-all ${i < pin.length ? (dunkel ? "border-gold-500 bg-gold-500" : "border-stone-900 bg-stone-900") : "border-stone-300"}`} />)}</div>
+    <div className="flex justify-center gap-4 mb-6">{[0, 1, 2, 3, 4, 5].map(i => <div key={i} className={`w-4 h-4 rounded-full border-2 transition-all ${i < pin.length ? (dunkel ? "border-gold-500 bg-gold-500" : "border-stone-900 bg-stone-900") : "border-stone-300"}`} />)}</div>
     <div className="grid grid-cols-3 gap-3 max-w-xs mx-auto w-full">
-      {["1", "2", "3", "4", "5", "6", "7", "8", "9", "", "0", "del"].map((k, i) => k === "" ? <div key={i} /> :
-        <button key={i} onClick={() => tipp(k)} className={`h-14 rounded-2xl text-xl font-semibold transition-all active:scale-95 ${k === "del" ? "text-stone-500 hover:bg-stone-100" : "bg-white border border-stone-200 text-stone-900 hover:border-gold-500"}`}>{k === "del" ? "⌫" : k}</button>)}
+      {["1", "2", "3", "4", "5", "6", "7", "8", "9", "", "0", "del"].map((k, i) => k === "" && pin.length !== 4 ? <div key={i} /> :
+        <button key={i} onClick={() => tipp(k || "ok")} className={`h-14 rounded-2xl text-xl font-semibold transition-all active:scale-95 ${k === "del" ? "text-stone-500 hover:bg-stone-100" : "bg-white border border-stone-200 text-stone-900 hover:border-gold-500"}`}>{k === "del" ? "⌫" : k || "OK"}</button>)}
     </div>
   </div>;
 }
@@ -1241,7 +1242,7 @@ function Login({ db, onLogin, onTerminal, onEigene }) {
         <p className="text-stone-500 text-sm mt-1">PIN eingeben</p>
       </div>
       <PinFeld onFertig={() => onLogin(sel.id)} />
-      <p className="text-center text-xs text-stone-400 mt-6">Dieselbe PIN wie in der Abwesenheiten-App.<br />Demo: jede 4-stellige PIN funktioniert.</p>
+      <p className="text-center text-xs text-stone-400 mt-6">Dieselbe PIN wie in der Abwesenheiten-App.<br />Demo: jede PIN mit 6 Ziffern funktioniert.</p>
     </div>
   </div>;
   return <div className="min-h-screen flex justify-center">
@@ -1347,7 +1348,7 @@ function Terminal({ db, aendern, onEnde }) {
         {!pinOk && (st.k === "aus" || st.k === "da" || st.k === "pause") ? <div className="mt-6">
           <p className="text-center text-sm text-stone-500 mb-4">Persönliche PIN eingeben</p>
           <PinFeld dunkel onFertig={() => setPinOk(true)} />
-          <p className="text-center text-xs text-stone-400 mt-4">Demo: jede 4-stellige PIN. Live prüft der Server – nach 5 falschen PINs 15 Minuten Sperre.</p>
+          <p className="text-center text-xs text-stone-400 mt-4">Demo: jede PIN mit 6 Ziffern. Live prüft der Server – nach 5 falschen PINs 15 Minuten Sperre.</p>
         </div> : <div className="mt-6 flex flex-wrap gap-3">
           {st.k === "gesperrt" && <p className="text-stone-600">🔒 {TEXT_FREI_GESPERRT}</p>}
           {st.k === "aus" && <button className={`${gross} bg-emerald-600 text-white`} onClick={() => buchen(m, "kommen")}><Icon n="play" className="w-6 h-6" />Kommen</button>}
@@ -4076,6 +4077,7 @@ function LiveLogin({ sb, fehler, onAngemeldet }) {
     }
     if (error) { setFehl(/invalid/i.test(error.message) ? "PIN falsch." : error.message); return; }
     onAngemeldet();
+    window.ghdSitzung?.neuePin?.(p, a => sb.rpc("abw_eigene_pin_setzen", a));
   }
   if (tablet) return <TabletEinrichten sb={sb} onZurueck={() => setTablet(false)} onFertig={onAngemeldet} />;
   return <div className="min-h-screen flex items-center justify-center p-4">
